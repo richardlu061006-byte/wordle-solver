@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wordle Solver</title>
+<meta name="description" content="Decision-tree (ID3 information gain) Wordle helper: enter your guesses and colours, get the best next guess.">
+<style>
+:root{
+  --bg:#ffffff; --fg:#1a1a1b; --muted:#6b6f73; --line:#d3d6da; --card:#f6f7f8;
+  --grey:#787c7e; --yellow:#c9b458; --green:#6aaa64; --accent:#2f6fde; --danger:#c0392b;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#121213; --fg:#f2f2f2; --muted:#9a9ea3; --line:#3a3a3c; --card:#1c1c1e;
+    --grey:#3a3a3c; --yellow:#b59f3b; --green:#538d4e; --accent:#5b8def;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:520px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:1.5rem;margin:0 0 2px;letter-spacing:.02em}
+.sub{color:var(--muted);font-size:.9rem;margin:0 0 18px}
+.board{display:grid;gap:6px;margin:0 auto 14px;width:min(100%,330px)}
+.row{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.tile{aspect-ratio:1;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:1.8rem;
+  text-transform:uppercase;border:2px solid var(--line);color:var(--fg);user-select:none;border-radius:3px;background:transparent;padding:0;font-family:inherit}
+.tile.done{border-color:transparent;color:#fff}
+.tile.c0{background:var(--grey)} .tile.c1{background:var(--yellow)} .tile.c2{background:var(--green)}
+.tile.edit{cursor:pointer;border-color:transparent;color:#fff}
+.tile.edit:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.tile.typing{border-color:var(--muted)}
+.hint{color:var(--muted);font-size:.85rem;text-align:center;margin:0 0 12px;min-height:1.2em}
+.controls{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-bottom:16px}
+input#guess{font:inherit;font-weight:700;text-transform:uppercase;letter-spacing:.2em;width:9.5em;padding:9px 10px;
+  border:2px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);text-align:center}
+input#guess:focus{outline:none;border-color:var(--accent)}
+button{font:inherit;font-weight:600;padding:9px 14px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button:disabled{opacity:.45;cursor:default}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:12px}
+.card h2{font-size:.8rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:0 0 8px}
+.big{font-size:1.9rem;font-weight:800;letter-spacing:.12em}
+.stat{display:flex;gap:18px;flex-wrap:wrap;color:var(--muted);font-size:.9rem;margin-top:4px}
+.stat b{color:var(--fg)}
+table{width:100%;border-collapse:collapse;font-size:.92rem}
+td,th{padding:5px 4px;text-align:left;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:600;font-size:.8rem}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+.pick{background:none;border:none;padding:0;color:var(--accent);font-weight:700;letter-spacing:.06em;text-transform:uppercase;cursor:pointer}
+.words{display:flex;flex-wrap:wrap;gap:6px}
+.words .pick{font-weight:600;font-size:.9rem;padding:2px 6px;border:1px solid var(--line);border-radius:4px;background:var(--bg)}
+.err{color:var(--danger);font-weight:600}
+.win{color:var(--green);font-weight:800}
+footer{color:var(--muted);font-size:.78rem;margin-top:24px;line-height:1.5}
+footer a{color:var(--accent)}
+</style>
+</head>
+<body>
+<main>
+  <h1>Wordle Solver</h1>
+  <p class="sub">A decision tree: every guess is the split with the highest information gain.</p>
+
+  <div class="board" id="board" aria-label="Guesses so far"></div>
+  <p class="hint" id="hint"></p>
+
+  <div class="controls">
+    <input id="guess" maxlength="5" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Your guess">
+    <button class="primary" id="submit">Enter colours</button>
+  </div>
+  <div class="controls">
+    <button id="undo">Undo</button>
+    <button id="reset">New game</button>
+  </div>
+
+  <section class="card" id="suggestCard">
+    <h2>Best next guess</h2>
+    <div class="big" id="best">…</div>
+    <div class="stat" id="stats"></div>
+  </section>
+
+  <section class="card">
+    <h2>Top guesses by information gain</h2>
+    <table><thead><tr><th>Guess</th><th class="num">Bits</th><th class="num">Worst case left</th><th>Could be answer</th></tr></thead>
+    <tbody id="top"></tbody></table>
+  </section>
+
+  <section class="card">
+    <h2 id="leftTitle">Possible answers</h2>
+    <div class="words" id="left"></div>
+  </section>
+
+  <footer>
+    How to use: type the word you played (or tap a suggestion), press <b>Enter colours</b>, tap each tile until it matches the game
+    (grey → yellow → green), then press <b>Done</b>. Uses the original 2,315-word answer list and 12,972 accepted guesses.
+    Not affiliated with The New York Times. <a href="https://github.com/richardlu061006-byte/wordle-solver">Source &amp; notebook</a>
+  </footer>
+</main>
+
+<script>
+const ANSWERS = /*ANSWERS*/[];
+const OTHERS  = /*OTHERS*/[];
+const GUESSES = ANSWERS.concat(OTHERS);
+const NA = ANSWERS.length, NG = GUESSES.length, WIN = 242, FIRST = "soare";
+const INDEX = new Map(GUESSES.map((w, i) => [w, i]));
+const CODES = new Uint8Array(NG * 5);
+GUESSES.forEach((w, i) => { for (let k = 0; k < 5; k++) CODES[i * 5 + k] = w.charCodeAt(k) - 97; });
+
+// Wordle feedback as base-3 number (0 grey, 1 yellow, 2 green), repeats handled like the game
+const left = new Uint8Array(26);
+function feedback(g, a) {
+  left.fill(0);
+  const go = g * 5, ao = a * 5; let res = [0, 0, 0, 0, 0];
+  for (let i = 0; i < 5; i++) { if (CODES[go + i] === CODES[ao + i]) res[i] = 2; else left[CODES[ao + i]]++; }
+  for (let i = 0; i < 5; i++) if (res[i] === 0 && left[CODES[go + i]] > 0) { res[i] = 1; left[CODES[go + i]]--; }
+  return res[0] * 81 + res[1] * 27 + res[2] * 9 + res[3] * 3 + res[4];
+}
+
+// information gain (entropy of the colour-pattern distribution) for every allowed guess
+function rankGuesses(cand) {
+  const n = cand.length, counts = new Uint16Array(243), isCand = new Uint8Array(NG);
+  cand.forEach(a => isCand[a] = 1);
+  const out = [];
+  for (let g = 0; g < NG; g++) {
+    counts.fill(0);
+    for (let j = 0; j < n; j++) counts[feedback(g, cand[j])]++;
+    let h = 0, worst = 0;
+    for (let p = 0; p < 243; p++) { const c = counts[p]; if (c) { const q = c / n; h -= q * Math.log2(q); if (c > worst) worst = c; } }
+    out.push({ g, h, score: h + 1e-9 * isCand[g], worst, cand: !!isCand[g] });
+  }
+  out.sort((x, y) => y.score - x.score || x.g - y.g);
+  return out;
+}
+
+// ---- state
+let history = [];            // [{word, pattern}]
+let editing = null;          // {word, colors:[0..2]}
+let cand = [];
+
+function filterCands() {
+  cand = [];
+  outer: for (let a = 0; a < NA; a++) {
+    for (const h of history) if (feedback(INDEX.get(h.word), a) !== h.pattern) continue outer;
+    cand.push(a);
+  }
+}
+const toPattern = cs => cs[0] * 81 + cs[1] * 27 + cs[2] * 9 + cs[3] * 3 + cs[4];
+const digits = p => [0, 1, 2, 3, 4].map(i => Math.floor(p / 3 ** (4 - i)) % 3);
+const $ = id => document.getElementById(id);
+
+function tile(letter, cls, extra = {}) {
+  const el = document.createElement(extra.button ? "button" : "div");
+  el.className = "tile " + cls; el.textContent = letter;
+  if (extra.button) { el.type = "button"; el.setAttribute("aria-label", extra.label); el.onclick = extra.onclick; }
+  return el;
+}
+
+function renderBoard() {
+  const b = $("board"); b.innerHTML = "";
+  for (const h of history) {
+    const r = document.createElement("div"); r.className = "row";
+    digits(h.pattern).forEach((d, i) => r.appendChild(tile(h.word[i], "done c" + d)));
+    b.appendChild(r);
+  }
+  if (editing) {
+    const r = document.createElement("div"); r.className = "row";
+    editing.colors.forEach((d, i) => r.appendChild(tile(editing.word[i], "edit c" + d, {
+      button: true, label: `Letter ${editing.word[i].toUpperCase()}: ${["grey", "yellow", "green"][d]}. Tap to change`,
+      onclick: () => { editing.colors[i] = (editing.colors[i] + 1) % 3; renderBoard(); $("board").querySelectorAll(".edit")[i].focus(); }
+    })));
+    b.appendChild(r);
+  } else if (history.length < 6 && !solved()) {
+    const typed = $("guess").value.toLowerCase().padEnd(5, " ");
+    const r = document.createElement("div"); r.className = "row";
+    for (let i = 0; i < 5; i++) r.appendChild(tile(typed[i].trim(), typed[i].trim() ? "typing" : ""));
+    b.appendChild(r);
+  }
+}
+const solved = () => history.length && history[history.length - 1].pattern === WIN;
+
+function setHint(msg, cls = "") { const h = $("hint"); h.className = "hint " + cls; h.innerHTML = msg; }
+
+function pickWord(w) {
+  if (editing) return;
+  $("guess").value = w; renderBoard(); $("guess").focus();
+}
+
+function wordButton(w) {
+  const b = document.createElement("button"); b.className = "pick"; b.type = "button"; b.textContent = w;
+  b.onclick = () => pickWord(w); return b;
+}
+
+function update() {
+  filterCands();
+  renderBoard();
+  $("undo").disabled = !history.length && !editing;
+  const best = $("best"), stats = $("stats"), top = $("top"), leftEl = $("left");
+  top.innerHTML = ""; leftEl.innerHTML = ""; stats.innerHTML = "";
+
+  if (solved()) {
+    best.innerHTML = `<span class="win">Solved in ${history.length}!</span>`;
+    $("leftTitle").textContent = "Possible answers";
+    $("submit").disabled = true; $("guess").disabled = true; setHint("");
+    return;
+  }
+  $("submit").disabled = false; $("guess").disabled = !!editing;
+  if (cand.length === 0) {
+    best.innerHTML = `<span class="err">No words match</span>`;
+    setHint("Those colours don't fit any answer. Check the tiles, or press Undo.", "err");
+    $("leftTitle").textContent = "Possible answers (0)";
+    return;
+  }
+
+  $("leftTitle").textContent = `Possible answers (${cand.length})`;
+  cand.slice(0, 120).forEach(a => leftEl.appendChild(wordButton(ANSWERS[a])));
+  if (cand.length > 120) leftEl.insertAdjacentHTML("beforeend", `<span class="stat">+${cand.length - 120} more</span>`);
+
+  best.textContent = "thinking…";
+  setTimeout(() => {          // let the page paint before the heavy loop
+    let ranked, choice;
+    if (history.length === 0) {
+      ranked = rankCache.root || (rankCache.root = rankGuesses(cand));
+    } else ranked = rankGuesses(cand);
+    choice = cand.length <= 2 ? cand[0] : ranked[0].g;
+    best.textContent = GUESSES[choice].toUpperCase();
+    best.onclick = null;
+    const r = ranked.find(x => x.g === choice);
+    stats.innerHTML = `<span><b>${cand.length}</b> word${cand.length > 1 ? "s" : ""} possible</span>` +
+      `<span><b>${r.h.toFixed(2)}</b> bits expected</span>` +
+      `<span>${r.cand ? "could be the answer" : "probe word (can't be the answer)"}</span>`;
+    ranked.slice(0, 8).forEach(x => {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td"); td.appendChild(wordButton(GUESSES[x.g])); tr.appendChild(td);
+      tr.insertAdjacentHTML("beforeend", `<td class="num">${x.h.toFixed(3)}</td><td class="num">${x.worst}</td><td>${x.cand ? "yes" : ""}</td>`);
+      top.appendChild(tr);
+    });
+    if (!editing && !$("guess").value) { $("guess").value = GUESSES[choice]; renderBoard(); }
+    if (!editing) setHint(`Play <b>${$("guess").value.toUpperCase() || GUESSES[choice].toUpperCase()}</b> in Wordle, then press <b>Enter colours</b>.`);
+  }, 20);
+}
+const rankCache = {};
+
+$("guess").addEventListener("input", e => { e.target.value = e.target.value.replace(/[^a-z]/gi, "").toLowerCase(); renderBoard(); });
+$("guess").addEventListener("keydown", e => { if (e.key === "Enter") $("submit").click(); });
+
+$("submit").onclick = () => {
+  if (editing) {
+    history.push({ word: editing.word, pattern: toPattern(editing.colors) });
+    editing = null; $("guess").value = ""; $("submit").textContent = "Enter colours";
+    update(); return;
+  }
+  const w = $("guess").value.toLowerCase();
+  if (!INDEX.has(w)) { setHint(`“${w.toUpperCase()}” isn't in the accepted word list.`, "err"); return; }
+  editing = { word: w, colors: [0, 0, 0, 0, 0] };
+  $("submit").textContent = "Done";
+  setHint("Tap each tile until it matches the game: grey → yellow → green. Then press <b>Done</b>.");
+  $("guess").disabled = true; $("undo").disabled = false;
+  renderBoard();
+  $("board").querySelector(".edit").focus();
+};
+$("undo").onclick = () => {
+  if (editing) { editing = null; $("submit").textContent = "Enter colours"; }
+  else { const h = history.pop(); if (h) $("guess").value = h.word; }
+  $("guess").disabled = false; update();
+};
+$("reset").onclick = () => { history = []; editing = null; $("guess").value = ""; $("guess").disabled = false; $("submit").textContent = "Enter colours"; update(); };
+
+update();
+</script>
+</body>
+</html>

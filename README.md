@@ -17,7 +17,15 @@ On average, people needed **4.19** guesses on the 2022 puzzles. The solvers need
 - A literal voting forest *hurts*. Bagging reduces variance, but an exact game with a known answer list has no noise, so the randomized trees are just weaker copies of the greedy tree.
 - Using the forest as a learned **value function** fixes the tree's real weakness, its one-step myopia, and lowers the average. The gain holds on answers the forest never trained on (3.483 → 3.422).
 
-## Use it
+## Web app
+🌐 **[Play with the solver in your browser](https://richardlu061006-byte.github.io/wordle-solver/)**: type the word you played, tap the tiles to match the game's colours, and it shows the best next guess, the top alternatives by information gain, and every answer still possible. It runs the ID3 tree solver entirely in the browser (no server). Source: [`web/template.html`](web/template.html), built into `docs/index.html` by `python web/build.py`.
+
+Run it locally:
+```bash
+python -m http.server 8765 --directory docs   # then open http://localhost:8765
+```
+
+## Use it from Python
 ```python
 from wordle_solver import TreeSolver, show, suggest
 solver = TreeSolver()
